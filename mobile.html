@@ -11,6 +11,7 @@
     <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
     <link rel="apple-touch-icon" sizes="180x180" href="/static/icon-180.png">
     <link rel="stylesheet" href="/static/leaflet/leaflet.css">
+    <link rel="stylesheet" href="/static/survey.css?v=1">
     <title>xROAD 持ち出し地図</title>
     <style>
         :root { --primary-color:#1e3a8a; --text-color:#1f2937; --text-light:#64748b; --border-color:#d7dee5; }
@@ -131,6 +132,7 @@
 
 
             <span class="mobile-readonly-badge">閲覧専用</span>
+            <button type="button" class="map-mini-btn" id="survey-sync-btn" title="iPhoneで入力した踏査表を会社のサーバーへ送信します">📝踏査 送信</button>
             <button type="button" class="map-mini-btn" id="mobile-reload-btn">一覧更新</button>
         </div>
         <aside class="map-workspace-pane left">
@@ -168,8 +170,10 @@
         window.XRDS_MOBILE_MODE = true;
     </script>
     <script src="/static/leaflet/leaflet.js"></script>
-    <script src="/static/offline.js?v=2"></script>
-    <script src="/static/map.js?v=43"></script>
+    <script src="/static/offline.js?v=3"></script>
+    <script src="/static/survey_forms.js?v=1"></script>
+    <script src="/static/survey_ui.js?v=1"></script>
+    <script src="/static/map.js?v=44"></script>
     <script>
         window.xrdsOffline?.registerServiceWorker?.();
         window.onMapTabActivated?.();

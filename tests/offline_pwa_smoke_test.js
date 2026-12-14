@@ -10,13 +10,13 @@ const serviceWorker = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'static', 'manifest.webmanifest'), 'utf8'));
 
 assert.match(index, /manifest\.webmanifest/);
-assert.match(index, /static\/offline\.js\?v=2/);
-assert.match(index, /static\/map\.js\?v=43/);
+assert.match(index, /static\/offline\.js\?v=3/);
+assert.match(index, /static\/map\.js\?v=44/);
 assert.match(serviceWorker, /xrds-gsi-tiles-v1/);
-assert.match(serviceWorker, /xrds-shell-v44/);
-assert.match(serviceWorker, /static\/map\.js\?v=43/);
+assert.match(serviceWorker, /xrds-shell-v45/);
+assert.match(serviceWorker, /static\/map\.js\?v=44/);
 assert.match(serviceWorker, /request\.mode === 'navigate'/);
-assert.match(offlineSource, /const DB_VERSION = 2/);
+assert.match(offlineSource, /const DB_VERSION = 3/);
 assert.match(offlineSource, /iphone_notes/);
 assert.match(offlineSource, /keyPath: \['projectKey', 'facilityRef'\]/);
 assert.match(offlineSource, /async function saveNote/);

@@ -12,7 +12,7 @@ function assert(condition, message) {
 }
 
 assert(mobile.includes('window.XRDS_MOBILE_MODE = true;'), 'mobile mode flag is missing');
-assert(mobile.includes('/static/map.js?v=43'), 'mobile entry must use the current shared map script');
+assert(mobile.includes('/static/map.js?v=44'), 'mobile entry must use the current shared map script');
 assert(mobile.includes('/static/manifest-mobile.webmanifest'), 'mobile manifest link is missing');
 assert(!mobile.includes('map-print-mode-btn'), 'mobile entry must not expose print mode');
 assert(!mobile.includes('save-map-btn'), 'mobile entry must not expose search save controls');
@@ -25,9 +25,20 @@ assert(map.includes('Boolean(window.XRDS_MOBILE_MODE)'), 'shared map code must h
 assert(map.includes('持ち出し版は閲覧専用です'), 'mobile detail must be read-only');
 assert(map.includes('data-action="offline-save"'), 'mobile entry must provide per-device offline save');
 assert(map.includes('この端末に保存'), 'mobile entry must label the per-device save action');
-assert(mobile.includes('/static/offline.js?v=2'), 'mobile entry must use the memo-capable offline script');
+assert(mobile.includes('/static/offline.js?v=3'), 'mobile entry must use the memo-capable offline script');
 assert(map.includes('data-detail-action="save-mobile-note"'), 'mobile detail must provide memo save');
 assert(map.includes('data-detail-action="delete-mobile-note"'), 'mobile detail must provide memo delete');
 assert(map.includes('PC共有データへ送信しません'), 'mobile memo must be local-only');
+
+// 踏査記録表（iPhone入力）
+for (const asset of ['/static/survey_forms.js?v=1', '/static/survey_ui.js?v=1', '/static/survey.css?v=1']) {
+    assert(mobile.includes(asset), `mobile entry must load ${asset}`);
+    assert(serviceWorker.includes(`'${asset}'`), `service worker shell must cache ${asset} for offline survey input`);
+}
+assert(mobile.indexOf('survey_forms.js') < mobile.indexOf('survey_ui.js') && mobile.indexOf('survey_ui.js') < mobile.indexOf('/static/map.js'), 'survey scripts must load before map.js');
+assert(mobile.includes('id="survey-sync-btn"'), 'mobile toolbar must provide survey send button');
+assert(map.includes('data-action="open-survey"'), 'facility list must open the survey sheet');
+assert(map.includes('data-detail-action="open-survey"'), 'facility detail must open the survey sheet');
+assert(map.includes('data-action="survey-excel"'), 'PC project row must export survey Excel');
 
 console.log('mobile entry smoke test passed');

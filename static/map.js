@@ -208,6 +208,42 @@
         return coord ? `point:${name}|${coord.lat.toFixed(7)}|${coord.lng.toFixed(7)}` : `feature:${name}|${JSON.stringify(feature?.geometry || null)}`;
     }
     let mobileNoteRenderToken = 0;
+    // 踏査記録表の状態（iPhone内保存）: 端末の業務キー -> { facilityRef: {status, dirty, conflict} }
+    const surveyStatusCache = {};
+    const surveyStatusLoading = new Set();
+    async function loadSurveyStatuses(project) {
+        if (!project || !window.XRDS_MOBILE_MODE || !window.xrdsOffline?.listSurveys) return;
+        const { projectKey: localKey } = mobileNoteKey(project, project.features[0] || {});
+        if (surveyStatusLoading.has(localKey)) return;
+        surveyStatusLoading.add(localKey);
+        try {
+            const records = await window.xrdsOffline.listSurveys(localKey);
+            surveyStatusCache[localKey] = Object.fromEntries(records.map(record => [record.facilityRef, { status: record.status, dirty: Boolean(record.dirty), conflict: Boolean(record.conflict) }]));
+        } catch (error) {
+            surveyStatusCache[localKey] = {};
+        } finally {
+            surveyStatusLoading.delete(localKey);
+        }
+        renderProjectTree();
+    }
+    function renderSurveyBadge(project, feature) {
+        const key = mobileNoteKey(project, feature);
+        const info = surveyStatusCache[key.projectKey]?.[key.facilityRef];
+        if (!info) return '';
+        if (info.conflict || info.dirty) return '<span class="map-survey-badge s-unsent">踏査:' + escapeHtml(info.status) + '・未送信</span>';
+        if (info.status === '完了') return '<span class="map-survey-badge s-done">踏査:完了</span>';
+        if (info.status === '入力中') return '<span class="map-survey-badge s-progress">踏査:入力中</span>';
+        return '';
+    }
+    function openSurveyForFeature(project, index) {
+        const feature = project?.features?.[index];
+        if (!feature) return;
+        if (!window.xrdsSurvey?.open) {
+            alert('この画面は踏査表に対応していません。「一覧更新」または再読み込みで最新版にしてください。');
+            return;
+        }
+        window.xrdsSurvey.open({ project, feature, index, displayName: getFeatureDisplayName(feature, index) });
+    }
     function mobileNoteKey(project, feature) {
         const localProjectKey = window.xrdsOffline?.keyFor
             ? window.xrdsOffline.keyFor(project.nendo, project.gyomu)
@@ -633,6 +669,13 @@
         window.addEventListener('online', renderOfflineStatus);
         window.addEventListener('offline', renderOfflineStatus);
         document.getElementById('project-tree')?.addEventListener('click', onProjectTreeClick);
+        window.addEventListener('xrds-survey-changed', event => {
+            const { projectKey: localKey, facilityRef, status: surveyStatus, dirty } = event.detail || {};
+            if (!localKey || !facilityRef) return;
+            surveyStatusCache[localKey] = { ...(surveyStatusCache[localKey] || {}), [facilityRef]: { status: surveyStatus, dirty: Boolean(dirty), conflict: false } };
+            renderProjectTree();
+            window.xrdsSurvey?.refreshSyncButton?.();
+        });
         document.getElementById('hantei-filter')?.addEventListener('change', event => {
             if (!event.target.classList.contains('hantei-cb')) return;
             if (event.target.checked) hanteiFilter.add(event.target.value); else hanteiFilter.delete(event.target.value);
@@ -1098,6 +1141,24 @@
         if (year) await exportXRScaleCsv(year.projects.map(project => ({ nendo: year.nendo, gyomu: project.gyomu })), '全業務');
         return true;
     }
+    async function exportSurveyExcel(nendo, gyomu) {
+        try {
+            const response = await fetch('/api/surveys/export?nendo=' + encodeURIComponent(nendo) + '&gyomu=' + encodeURIComponent(gyomu));
+            if (!response.ok) throw new Error(await response.text() || ('HTTP ' + response.status));
+            const blob = await response.blob();
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = '踏査記録表_' + nendo + '_' + gyomu + '.xlsx';
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 2000);
+            status('「' + gyomu + '」の踏査記録表を書き出しました。');
+        } catch (error) {
+            alert('踏査記録表を書き出せません: ' + error.message);
+        }
+    }
     async function onProjectTreeClick(event) {
         if (await onProjectYearClick(event)) return;
         const button = event.target.closest('button[data-action]');
@@ -1114,8 +1175,18 @@
             } else {
                 if (!projectLayers[key]) await ensureProjectLoaded(nendo, gyomu);
                 expandedProjectFacilities.add(key);
+                loadSurveyStatuses(projectLayers[key]);
             }
             renderProjectTree();
+            return;
+        }
+        if (button.dataset.action === 'open-survey') {
+            const project = projectLayers[key] || await ensureProjectLoaded(nendo, gyomu);
+            openSurveyForFeature(project, Number(button.dataset.featureIndex));
+            return;
+        }
+        if (button.dataset.action === 'survey-excel') {
+            await exportSurveyExcel(nendo, gyomu);
             return;
         }
         if (button.dataset.action === 'offline-save') {
@@ -1398,6 +1469,7 @@
         if (!project) return '<div class="map-project-facilities-empty">施設データを読み込めません。</div>';
         if (!project.features.length) return '<div class="map-project-facilities-empty">登録施設はありません。</div>';
         const mobileMode = Boolean(window.XRDS_MOBILE_MODE);
+        if (mobileMode && !surveyStatusCache[mobileNoteKey(project, project.features[0]).projectKey]) loadSurveyStatuses(project);
         return '<div class="map-project-facilities">' + project.features.map((feature, index) => {
             const name = getFeatureDisplayName(feature, index);
             const googleUrl = getGoogleMapsUrl(feature);
@@ -1413,10 +1485,12 @@
                 ? '<i class="map-facility-equipment-marker" style="background-color:' + equipmentColor + ';" title="使用機材: ' + escapeHtml(equipment) + '"></i>'
                 : '<i class="map-facility-equipment-marker empty" aria-hidden="true"></i>';
             const deleteButton = mobileMode ? '' : '<button type="button" class="map-facility-delete" data-action="delete-facility" data-feature-index="' + index + '" title="' + escapeHtml(name) + 'を業務から除外">削除</button>';
+            const surveyButton = mobileMode ? '<button type="button" class="map-survey-btn" data-action="open-survey" data-feature-index="' + index + '" title="' + escapeHtml(name) + 'の踏査表を入力" aria-label="' + escapeHtml(name) + 'の踏査表を入力">踏査</button>' : '';
+            const surveyBadge = mobileMode ? renderSurveyBadge(project, feature) : '';
             return '<div class="map-facility-row' + selected + '">' +
                 '<button type="button" class="map-facility-jump" data-action="jump-facility" data-feature-index="' + index + '" title="' + escapeHtml(name) + 'へ移動">' +
-                equipmentMarker + '<span class="map-facility-index">' + (index + 1) + '.</span><span class="map-facility-name-wrap"><span class="map-facility-name">' + escapeHtml(name) + '</span>' + statusBadge + '</span></button>' +
-                google + deleteButton + '</div>';
+                equipmentMarker + '<span class="map-facility-index">' + (index + 1) + '.</span><span class="map-facility-name-wrap"><span class="map-facility-name">' + escapeHtml(name) + '</span>' + statusBadge + surveyBadge + '</span></button>' +
+                google + deleteButton + surveyButton + '</div>';
         }).join('') + '</div>';
     }function adjustActiveFeatureAfterRemoval(project, removedIndex) {
         if (!activeFeature || activeFeature.project !== project) return;
@@ -1477,6 +1551,7 @@
                       <button class="map-mini-btn" data-action="toggle-facilities" aria-expanded="${facilitiesExpanded}">${facilitiesExpanded ? '▼ 施設一覧を隠す' : '▶ 施設一覧を表示'}</button>
                       <button class="map-mini-btn" data-action="zip">QGIS Zip</button>
                       <button class="map-mini-btn" data-action="xrscale-csv" title="この業務の橋梁・シェッドをXRScale用CSVで書き出します">XRScale CSV</button>
+                      <button class="map-mini-btn" data-action="survey-excel" title="iPhoneから送信された踏査記録表をExcelで書き出します">踏査表Excel</button>
                       <button class="map-mini-btn map-device-btn" data-action="offline-save">📱持ち出し保存／更新</button>
                       <button class="map-mini-btn danger" data-action="delete-project">削除</button>`;                html += `<div class="map-project-row${active}" data-project-key="${escapeHtml(key)}" data-revision="${escapeHtml(project.revision)}">
                     <div style="font-weight:700; font-size:13px;">${escapeHtml(project.gyomu)}</div>
@@ -1924,7 +1999,8 @@
         if (mobileMode) {
             const noteToken = ++mobileNoteRenderToken;
             panel.innerHTML = `<h3 class="map-panel-title">地点詳細 <span style="font-size:12px;color:var(--text-light);">${escapeHtml(project.gyomu)} / ${index + 1}</span></h3>
-              <p class="map-mobile-readonly-note">持ち出し版は閲覧専用です。編集はPC版で行ってください。</p>
+              <p class="map-mobile-readonly-note">持ち出し版は閲覧専用です（踏査表だけはこのiPhoneで入力できます）。地図データの編集はPC版で行ってください。</p>
+              <div class="map-inline-actions" style="margin:0 0 10px;"><button type="button" class="map-mini-btn primary" data-detail-action="open-survey">📝 踏査表を入力</button></div>
               <div class="map-readonly-summary"><strong>${escapeHtml(getFeatureDisplayName(feature, index))}</strong>${props.XRDS_work_status ? `<span>進捗: ${escapeHtml(props.XRDS_work_status)}</span>` : ''}${getPostHanteiValue(props) ? `<span>点検後判定区分: 区分${getPostHanteiValue(props)}</span>` : ''}${equipment ? `<span>使用機材: ${escapeHtml(equipment)}</span>` : ''}${coord ? `<span>緯度経度: ${coord.lat.toFixed(6)}, ${coord.lng.toFixed(6)}</span>` : ''}</div>
               ${renderScheduleDetail(props)}
               ${renderOriginalAttributes(props)}
@@ -2046,6 +2122,7 @@
         const button = event.target.closest('[data-detail-action]'); if (!button) return;
         const action = button.dataset.detailAction; const project = activeProjectKey && projectLayers[activeProjectKey];
         if (!project) return;
+        if (action === 'open-survey') return activeFeature?.project === project ? openSurveyForFeature(project, activeFeature.index) : undefined;
         if (action === 'save-mobile-note') return saveMobileNote(project);
         if (action === 'delete-mobile-note') return deleteMobileNote(project);
         if (project.offlineReadOnly && ['add-search', 'add-empty-feature', 'save-project', 'apply-feature', 'move-feature', 'remove-feature', 'schedule-preview', 'schedule-apply', 'schedule-detach'].includes(action)) {

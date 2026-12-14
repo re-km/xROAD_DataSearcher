@@ -125,7 +125,7 @@ class ProjectsStore:
         self._ensure_data_dir()
 
         for nendo_name in sorted(os.listdir(self.data_dir)):
-            if nendo_name == '_trash':
+            if nendo_name.startswith('_'):  # _trash / _surveys など業務以外の管理フォルダ
                 continue
             nendo_path = os.path.join(self.data_dir, nendo_name)
             if not os.path.isdir(nendo_path):

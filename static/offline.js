@@ -1,10 +1,13 @@
 // xROAD offline storage and background-map cache for the mobile PWA.
 (function () {
     const DB_NAME = 'xrds-offline-v1';
-    const DB_VERSION = 2;
+    const DB_VERSION = 3;
     const STORE_NAME = 'projects';
     const NOTES_STORE_NAME = 'iphone_notes';
     const NOTES_PROJECT_INDEX = 'projectKey';
+    // 踏査記録表（施設ごと）。サーバー未送信の記録は dirty=true のまま残し、接続時に送る。
+    const SURVEYS_STORE_NAME = 'surveys';
+    const SURVEYS_PROJECT_INDEX = 'projectKey';
     const TILE_CACHE_NAME = 'xrds-gsi-tiles-v1';
     const TILE_TEMPLATE = 'https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png';
 
@@ -54,6 +57,10 @@
                     if (!notes.indexNames.contains(NOTES_PROJECT_INDEX)) {
                         notes.createIndex(NOTES_PROJECT_INDEX, 'projectKey', { unique: false });
                     }
+                }
+                if (!db.objectStoreNames.contains(SURVEYS_STORE_NAME)) {
+                    const surveys = db.createObjectStore(SURVEYS_STORE_NAME, { keyPath: ['projectKey', 'facilityRef'] });
+                    surveys.createIndex(SURVEYS_PROJECT_INDEX, 'projectKey', { unique: false });
                 }
             };
             request.onblocked = () => reject(new Error('別のxROAD画面が端末保存領域を使用中です。画面を閉じて再試行してください。'));
@@ -183,6 +190,55 @@
         });
     }
 
+    async function getSurvey(projectKey, facilityRef) {
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+            const request = db.transaction(SURVEYS_STORE_NAME, 'readonly')
+                .objectStore(SURVEYS_STORE_NAME).get(notesKeyFor(projectKey, facilityRef));
+            request.onsuccess = () => resolve(request.result || null);
+            request.onerror = () => reject(request.error || new Error('踏査記録を読み込めません。'));
+        });
+    }
+
+    async function listSurveys(projectKey) {
+        const db = await openDb();
+        return new Promise((resolve, reject) => {
+            const store = db.transaction(SURVEYS_STORE_NAME, 'readonly').objectStore(SURVEYS_STORE_NAME);
+            const request = projectKey === undefined
+                ? store.getAll()
+                : store.index(SURVEYS_PROJECT_INDEX).getAll(String(projectKey || '').trim());
+            request.onsuccess = () => resolve(request.result || []);
+            request.onerror = () => reject(request.error || new Error('踏査記録の一覧を読み込めません。'));
+        });
+    }
+
+    async function saveSurvey(record) {
+        const projectKey = String(record?.projectKey || '').trim();
+        const facilityRef = String(record?.facilityRef || '').trim();
+        if (!projectKey || !facilityRef) throw new Error('踏査記録の保存先を特定できません。');
+        const data = { ...record, projectKey, facilityRef };
+        const db = await openDb();
+        await new Promise((resolve, reject) => {
+            const tx = db.transaction(SURVEYS_STORE_NAME, 'readwrite');
+            tx.objectStore(SURVEYS_STORE_NAME).put(data);
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error || new Error('踏査記録を保存できません。'));
+            tx.onabort = () => reject(tx.error || new Error('踏査記録を保存できません（端末の空き容量を確認してください）。'));
+        });
+        return data;
+    }
+
+    async function deleteSurvey(projectKey, facilityRef) {
+        const db = await openDb();
+        await new Promise((resolve, reject) => {
+            const tx = db.transaction(SURVEYS_STORE_NAME, 'readwrite');
+            tx.objectStore(SURVEYS_STORE_NAME).delete(notesKeyFor(projectKey, facilityRef));
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error || new Error('踏査記録を削除できません。'));
+            tx.onabort = () => reject(tx.error || new Error('踏査記録を削除できません。'));
+        });
+    }
+
     function tileX(lng, zoom) {
         const world = 2 ** zoom;
         return Math.max(0, Math.min(world - 1, Math.floor(((lng + 180) / 360) * world)));
@@ -286,6 +342,10 @@
         listNotes,
         saveNote,
         deleteNote,
+        getSurvey,
+        listSurveys,
+        saveSurvey,
+        deleteSurvey,
         saveProject: saveProjectForOffline,
         cacheProjectTiles,
         collectTileUrls,

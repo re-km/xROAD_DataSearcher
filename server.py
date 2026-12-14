@@ -18,6 +18,7 @@ import cgi
 from schedule_importer_clean import (apply_schedule_to_features, build_schedule_preview, decode_workbook_base64, detach_schedule_from_features, validate_schedule_year)
 
 from projects_store import ProjectsStore, ConflictError
+from surveys_store import SurveysStore, SurveyConflictError
 
 # API Endpoint
 XROAD_API_URL = "https://road-structures-db.mlit.go.jp/xROAD/api/v1/bridges"
@@ -65,6 +66,14 @@ def get_projects_store():
     if _PROJECTS_STORE is None:
         _PROJECTS_STORE = ProjectsStore(resolve_data_dir())
     return _PROJECTS_STORE
+
+_SURVEYS_STORE = None
+
+def get_surveys_store():
+    global _SURVEYS_STORE
+    if _SURVEYS_STORE is None:
+        _SURVEYS_STORE = SurveysStore(resolve_data_dir())
+    return _SURVEYS_STORE
 
 # Target QML file
 QML_FILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "style_sample.qml")
@@ -212,6 +221,10 @@ class RequestHandler(SimpleHTTPRequestHandler):
             self.handle_projects_load_api(parsed.query)
         elif parsed.path == '/api/schedules/status':
             self.handle_schedule_status_api(parsed.query)
+        elif parsed.path == '/api/surveys':
+            self.handle_surveys_load_api(parsed.query)
+        elif parsed.path == '/api/surveys/export':
+            self.handle_surveys_export_api(parsed.query)
         else:
             self._serve_safe_static(parsed.path)
     def do_POST(self):
@@ -236,6 +249,8 @@ class RequestHandler(SimpleHTTPRequestHandler):
             self.handle_schedule_apply_api()
         elif self.path == '/api/schedules/detach':
             self.handle_schedule_detach_api()
+        elif self.path == '/api/surveys/save':
+            self.handle_surveys_save_api()
         else:
             self.send_error(404, "Endpoint not found")
 
@@ -394,6 +409,56 @@ class RequestHandler(SimpleHTTPRequestHandler):
         except OSError as e:
             self._send_storage_error(e)
             return None
+    def _send_text(self, status, message):
+        self.send_response(status)
+        self.send_header('Content-Type', 'text/plain; charset=utf-8')
+        self.end_headers()
+        self.wfile.write(str(message).encode('utf-8'))
+    def handle_surveys_load_api(self, query_string):
+        params = urllib.parse.parse_qs(query_string)
+        try:
+            data = get_surveys_store().load(params.get('nendo', [''])[0], params.get('gyomu', [''])[0])
+            self._send_json(200, data)
+        except ValueError as e:
+            self._send_text(400, e)
+        except OSError as e:
+            self._send_storage_error(e)
+    def handle_surveys_save_api(self):
+        try:
+            request_json = self._read_project_json_body()
+            saved = get_surveys_store().save(
+                request_json.get('nendo', ''), request_json.get('gyomu', ''),
+                request_json.get('record'), request_json.get('base_revision'))
+            self._send_json(200, {"ok": True, "record": saved})
+        except SurveyConflictError as ce:
+            self._send_json(409, {"error": str(ce), "current": ce.current_record})
+        except ValueError as e:
+            self._send_text(400, e)
+        except OSError as e:
+            self._send_storage_error(e)
+    def handle_surveys_export_api(self, query_string):
+        params = urllib.parse.parse_qs(query_string)
+        try:
+            data = get_surveys_store().load(params.get('nendo', [''])[0], params.get('gyomu', [''])[0])
+            refs = set(params.get('facility', []))
+            records = [record for record in data['records'] if not refs or record.get('facilityRef') in refs]
+            if not records:
+                self._send_text(404, "出力できる踏査記録がありません。iPhoneから送信済みか確認してください。")
+                return
+            from survey_excel import build_survey_workbook
+            title = f"{data['nendo']}_{data['gyomu']}"
+            body = build_survey_workbook(records, title=title)
+            filename = urllib.parse.quote(f"踏査記録表_{title}.xlsx")
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            self.send_header('Content-Disposition', f"attachment; filename*=UTF-8''{filename}")
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except ValueError as e:
+            self._send_text(400, e)
+        except OSError as e:
+            self._send_storage_error(e)
     def handle_projects_list_api(self):
         store = self._get_store_or_error()
         if store is None:
